@@ -2,7 +2,7 @@
 
 A native Morz plugin (Native SDK 1, zero dependencies) that adds customizable image / video banners, page icons and effects to your notes.
 
-> Version **0.6.9** · Plugin ID `morz-banners` · Category `appearance`
+> Version **0.6.10** · Plugin ID `morz-banners` · Category `appearance`
 
 [中文说明](./README.zh.md)
 
@@ -62,13 +62,18 @@ Declared permissions: `vault:read`, `vault:write`, `workspace`, `editor:insert`,
 
 ```bash
 node --check main.js
-node .workbuddy/tests/v0.6.9-smoke.js            # desktop smoke test (mock ctx + light DOM)
-node .workbuddy/tests/v0.6.9-smoke.js --mobile   # mobile smoke test
+node .workbuddy/tests/v0.6.10-smoke.js           # desktop smoke test (mock ctx + light DOM)
+node .workbuddy/tests/v0.6.10-smoke.js --mobile  # mobile smoke test
 ```
 
 `CSS_TEXT` inside `main.js` must stay line-for-line identical to `styles.css` (fallback when host CSS injection is unavailable).
 
 ## Changelog
+
+### 0.6.10
+
+- Gallery thumbnails now resolve once per path: prefer host-managed `ctx.vault.resourceUrl` (cached and reclaimed by the host, never revoked by the plugin), fall back to a single `readBlob` + `URL.createObjectURL` per path only when `resourceUrl` is unavailable.
+- Thumbnail loading is queued with a global concurrency cap of 6 and back-fills each `<img>` in place; filtering, sorting and selecting cards no longer rebuild the grid or re-issue reads. Fallback blob URLs are released on `deactivate`.
 
 ### 0.6.9
 
@@ -76,3 +81,7 @@ node .workbuddy/tests/v0.6.9-smoke.js --mobile   # mobile smoke test
 - Cleanup: removed `pixel-banner` class / CSS and `pixel-banner-flag-color` alias; dropped dead settings such as `hidePixelBannerFields`, legacy banner-icon fields and unused `.pb-banner-preview` CSS, dead functions and variables.
 - 536 built-in emojis with keyword search; panel auto-selects the source group per note; refined scrollbars.
 - Manifest now includes `nameI18n`, `descriptionI18n`, `category`, `minAppVersion`, `icon` and `homepage`; version unified at `0.6.9`.
+
+## Credits
+
+Feature design is inspired by the Pixel Banner plugin for Obsidian. This project is an independent implementation for the Morz Native SDK.

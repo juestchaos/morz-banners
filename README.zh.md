@@ -2,7 +2,7 @@
 
 为 Morz 笔记添加可自定义的图片 / 视频横幅、页面图标与特效。原生 Morz Native SDK 1 插件，无第三方依赖。
 
-> 当前版本：**0.6.9** · 插件 ID：`morz-banners` · 分类：外观（appearance）
+> 当前版本：**0.6.10** · 插件 ID：`morz-banners` · 分类：外观（appearance）
 
 ## 功能
 
@@ -71,13 +71,18 @@ manifest 声明权限：`vault:read`、`vault:write`、`workspace`、`editor:ins
 
 ```bash
 node --check main.js                                   # 语法检查
-node .workbuddy/tests/v0.6.9-smoke.js                  # 桌面端烟测（mock ctx + 轻量 DOM）
-node .workbuddy/tests/v0.6.9-smoke.js --mobile         # 移动端烟测
+node .workbuddy/tests/v0.6.10-smoke.js                 # 桌面端烟测（mock ctx + 轻量 DOM）
+node .workbuddy/tests/v0.6.10-smoke.js --mobile        # 移动端烟测
 ```
 
 `main.js` 中的 `CSS_TEXT` 必须与 `styles.css` 逐行一致（宿主 CSS 注入失败时作为兜底）。
 
 ## 更新日志
+
+### 0.6.10
+
+- 图库缩略图按路径去重加载：优先使用宿主托管的 `ctx.vault.resourceUrl`（由宿主缓存、限额与回收，插件不 revoke）；仅在不可用时回退为每路径一次 `readBlob` + `URL.createObjectURL`。
+- 缩略图加载走全局队列，并发上限 6，读取完成后就地回填对应 `<img>`；筛选、排序、点击选中不再整表重绘或重复发起读取；回退路径创建的 blob URL 在 `deactivate` 统一释放。
 
 ### 0.6.9
 
@@ -85,3 +90,7 @@ node .workbuddy/tests/v0.6.9-smoke.js --mobile         # 移动端烟测
 - 清理遗留痕迹：移除 `pixel-banner` 类名与 CSS、`pixel-banner-flag-color` 别名、`hidePixelBannerFields` 等无效设置项；移除已废弃的横幅图标（banner icon）与旗标颜色字段；删除未使用的 CSS（`.pb-banner-preview`）、死函数与变量。
 - 内置 536 个 emoji 的中英文关键词搜索；面板按笔记来源自动归类；更精致的滚动条。
 - manifest 补齐 `nameI18n` / `descriptionI18n` / `category` / `minAppVersion` / `icon` / `homepage`，版本号统一为 `0.6.9`。
+
+## 致谢
+
+功能设计参考了 Obsidian 社区的 Pixel Banner 插件；本项目为 Morz Native SDK 的独立实现。

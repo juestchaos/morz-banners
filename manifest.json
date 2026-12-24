@@ -4,7 +4,7 @@
   "nameI18n": {
     "zh": "Banners 横幅"
   },
-  "version": "0.6.9",
+  "version": "0.6.10",
   "description": "Add customizable image/video banners, page icons and effects to your notes.",
   "descriptionI18n": {
     "zh": "为笔记添加可自定义的图片/视频横幅、页面图标与特效"
@@ -12,7 +12,7 @@
   "category": "appearance",
   "icon": "image",
   "homepage": "https://github.com/juestchaos/morz-banners",
-  "author": "Morz",
+  "author": "morz",
   "sdk": 1,
   "minAppVersion": "0.3.23",
   "styles": "styles.css",

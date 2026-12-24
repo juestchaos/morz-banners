@@ -928,6 +928,7 @@ function createRuntime(ctx) {
     ,panelHandle: null
     ,galleryInlineDispose: null
     ,galleryInlineToken: 0
+    ,galleryThumbs: null
     // v2.2：面板自管理重绘状态（不依赖宿主 refresh 是否重新执行 render）
     ,panelDrawnSig: ""
     ,panelSyncTimer: null
@@ -3195,6 +3196,98 @@ function createRuntime(ctx) {
     });
   }
 
+  // v0.6.9：图库缩略图加载器（rt 级单例）：每个路径最多解析一次；优先宿主 resourceUrl（宿主负责缓存、容量与回收，绝不 revoke），
+  // 仅在不可用时回退 readBlob + createObjectURL（由 deactivate 统一 revoke）；全局并发上限 6，结果就地回填 <img>，不整表重绘。
+  function getGalleryThumbs() {
+    if (rt.galleryThumbs) return rt.galleryThumbs;
+    const cache = Object.create(null);
+    const pending = Object.create(null);
+    const failed = Object.create(null);
+    const waiters = Object.create(null);
+    const queue = [];
+    const MAX_ACTIVE = 6;
+    let active = 0;
+    let disposed = false;
+    function notify(path) {
+      const list = waiters[path];
+      delete waiters[path];
+      const entry = cache[path];
+      if (!list || !entry) return;
+      list.forEach(function (img) {
+        try { img.src = entry.url; } catch (e) { /* noop */ }
+      });
+    }
+    function pump() {
+      while (!disposed && active < MAX_ACTIVE && queue.length) {
+        const run = queue.shift();
+        active++;
+        let p;
+        try { p = run(); } catch (e) { p = Promise.resolve(); }
+        Promise.resolve(p).catch(function () { /* noop */ }).then(function () {
+          active--;
+          pump();
+        });
+      }
+    }
+    function request(path) {
+      if (disposed || cache[path] || failed[path] || pending[path]) return;
+      pending[path] = true;
+      queue.push(function () {
+        return (async function () {
+          const rUrl = ctx.vault && typeof ctx.vault.resourceUrl === "function" ? ctx.vault.resourceUrl : null;
+          let entry = null;
+          if (rUrl) {
+            try {
+              const u = await rUrl.call(ctx.vault, path);
+              if (u) entry = { url: u, owned: false };
+            } catch (e) { /* fallback */ }
+          }
+          if (!entry && !disposed && ctx.vault && typeof ctx.vault.readBlob === "function") {
+            try {
+              if (await ctx.vault.exists(path)) {
+                const blob = await ctx.vault.readBlob(path);
+                if (blob && !disposed) entry = { url: URL.createObjectURL(blob), owned: true };
+              }
+            } catch (e) { /* noop */ }
+          }
+          delete pending[path];
+          if (disposed) {
+            if (entry && entry.owned) { try { URL.revokeObjectURL(entry.url); } catch (e) { /* noop */ } }
+            return;
+          }
+          if (entry) { cache[path] = entry; notify(path); }
+          else failed[path] = true;
+        })();
+      });
+      pump();
+    }
+    rt.galleryThumbs = {
+      attach: function (path, img) {
+        const entry = cache[path];
+        if (entry) { try { img.src = entry.url; } catch (e) { /* noop */ } return; }
+        if (failed[path]) return;
+        const list = waiters[path] || (waiters[path] = []);
+        if (list.indexOf(img) < 0) list.push(img);
+        request(path);
+      },
+      failed: function (path) { return !!failed[path]; },
+      clearWaiters: function () {
+        Object.keys(waiters).forEach(function (k) { delete waiters[k]; });
+      },
+      dispose: function () {
+        disposed = true;
+        queue.length = 0;
+        Object.keys(waiters).forEach(function (k) { delete waiters[k]; });
+        Object.keys(cache).forEach(function (k) {
+          const e = cache[k];
+          if (e && e.owned) { try { URL.revokeObjectURL(e.url); } catch (err) { /* noop */ } }
+        });
+        Object.keys(cache).forEach(function (k) { delete cache[k]; });
+      }
+    };
+    return rt.galleryThumbs;
+  }
+
   // v2.1：共享图库渲染（侧面板内联图库与独立视图共用），返回释放 blob URL 的 dispose 函数
   async function fillGalleryInto(container, compact, preselectPath) {
     const bar = el("div", "pb-row");
@@ -3215,9 +3308,10 @@ function createRuntime(ctx) {
     const grid = el("div", "pb-grid");
     if (compact) grid.style.gridTemplateColumns = "repeat(auto-fill,minmax(84px,1fr))";
     container.appendChild(grid);
-    const urls = Object.create(null);
+    const thumbs = getGalleryThumbs();
     let disposed = false;
     let selected = null;
+    const cards = Object.create(null);
     function drawActions() {
       clearChildren(actions);
       if (!selected) { actions.style.display = "none"; return; }
@@ -3242,7 +3336,9 @@ function createRuntime(ctx) {
     drawActions();
     function draw() {
       if (disposed) return;
+      thumbs.clearWaiters();
       grid.replaceChildren();
+      Object.keys(cards).forEach(function (k) { delete cards[k]; });
       const q = filter.value.trim().toLowerCase();
       let list = media.filter(function (a) { return !q || basename(a.path).toLowerCase().indexOf(q) >= 0; });
       if (sort.value === "ext") list = list.slice().sort(function (a, b) { return basename(a.path).split(".").pop().localeCompare(basename(b.path).split(".").pop()); });
@@ -3250,13 +3346,9 @@ function createRuntime(ctx) {
         const card = el("button");
         let thumb;
         if (IMAGE_EXT.test(a.path)) {
-          if (!urls[a.path]) {
-            ctx.vault.readBlob(a.path).then(function (blob) {
-              if (blob && !disposed) { urls[a.path] = URL.createObjectURL(blob); draw(); }
-            }).catch(function () { /* noop */ });
-          }
           thumb = el("img");
-          if (urls[a.path]) thumb.src = urls[a.path];
+          if (thumbs.failed(a.path)) thumb.alt = "无法预览";
+          else thumbs.attach(a.path, thumb);
         } else {
           thumb = el("div", "pb-note", "VIDEO");
           thumb.style.cssText = "height:76px;display:flex;align-items:center;justify-content:center";
@@ -3265,10 +3357,14 @@ function createRuntime(ctx) {
         card.appendChild(el("div", "", basename(a.path)));
         if (selected && selected.path === a.path) card.classList.add("pb-gal-selected");
         card.addEventListener("click", function () {
+          if (selected && selected.path === a.path) { drawActions(); return; }
+          const prevCard = selected ? cards[selected.path] : null;
+          if (prevCard && prevCard.classList) prevCard.classList.remove("pb-gal-selected");
           selected = a;
+          if (card.classList) card.classList.add("pb-gal-selected");
           drawActions();
-          draw();
         });
+        cards[a.path] = card;
         grid.appendChild(card);
       });
       if (!list.length) grid.appendChild(el("div", "pb-note", "没有匹配的图片"));
@@ -3278,7 +3374,8 @@ function createRuntime(ctx) {
     draw();
     return function () {
       disposed = true;
-      Object.keys(urls).forEach(function (k) { try { URL.revokeObjectURL(urls[k]); } catch (e) { /* noop */ } });
+      thumbs.clearWaiters();
+      Object.keys(cards).forEach(function (k) { delete cards[k]; });
     };
   }
 
@@ -3640,6 +3737,10 @@ function createRuntime(ctx) {
 
   function deactivate() {
     rt.disposed = true;
+    if (rt.galleryThumbs && typeof rt.galleryThumbs.dispose === "function") {
+      try { rt.galleryThumbs.dispose(); } catch (e) { /* noop */ }
+      rt.galleryThumbs = null;
+    }
     if (scheduleRebuild && scheduleRebuild.cancel) { try { scheduleRebuild.cancel(); } catch (e) { /* noop */ } }
     // 只 revoke 自己通过 URL.createObjectURL 创建的 blob（resourceUrl 返回的 URL 由宿主托管，绝不触碰）。
     Object.keys(rt.blobUrls).forEach(function (k) {
